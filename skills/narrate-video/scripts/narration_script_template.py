@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
 """Video Narration - TTS Generation and Video Assembly
 
-This script generates TTS audio segments using Azure Speech SDK or Gemini TTS,
+This script generates TTS audio segments using Azure, Gemini, or ElevenLabs,
 positions them at specified timestamps, and merges them onto a video.
 
 Usage:
     1. Fill in TTS_PROVIDER, NARRATION_LANGUAGE, INPUT_VIDEO, OUTPUT_VIDEO, and SEGMENTS
-       (Override VOICE_NAME for Gemini or an explicitly requested Azure voice)
+       (For ElevenLabs, override ELEVENLABS_VOICE_ID to use a custom or cloned voice.)
     2. Ensure the matching provider credentials exist in ~/.narrate_video.env
     3. Run: python3 narration_script.py
 """
 
 import base64
+import hashlib
 import json
 import os
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 
@@ -30,7 +32,7 @@ except ImportError:
 load_dotenv(os.path.expanduser("~/.narrate_video.env"))
 
 # ── Configuration ──────────────────────────────────────────────────────────
-TTS_PROVIDER = "azure"                    # "azure" or "gemini"
+TTS_PROVIDER = "azure"                    # "azure", "gemini", or "elevenlabs"
 SPEECH_KEY = os.environ.get("AZURE_SPEECH_KEY", "")
 SERVICE_REGION = os.environ.get("AZURE_SPEECH_REGION", "eastus2")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -43,12 +45,18 @@ GEMINI_PCM_RATE = 24000
 GEMINI_PCM_CHANNELS = 1
 GEMINI_SAMPLE_WIDTH = 2
 GEMINI_MAX_RETRIES = 3
+ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
+ELEVENLABS_MODEL = "eleven_v4"
+ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "hZTuv9Zqrq4yHYrEmF1r")  # Adam Li
 AZURE_ENGLISH_VOICE = "en-US-Jimmie:DragonHDFlashLatestNeural"
-AZURE_DEFAULT_VOICE = "zh-CN-Yunxiao:DragonHDFlashLatestNeural"
-NARRATION_LANGUAGE = "other"             # Set to "en" for English narration
-VOICE_NAME = (
-    AZURE_ENGLISH_VOICE if NARRATION_LANGUAGE == "en" else AZURE_DEFAULT_VOICE
-)                                       # Override for Gemini or an explicit voice choice
+AZURE_DEFAULT_VOICE = "zh-CN-YunyangNeural"
+NARRATION_LANGUAGE = "zh" if TTS_PROVIDER == "elevenlabs" else "other"
+VOICE_NAME = ""                           # Per-video Azure override or required Gemini voice
+if TTS_PROVIDER == "azure" and not VOICE_NAME:
+    if NARRATION_LANGUAGE == "en":
+        VOICE_NAME = os.environ.get("VOICE_EN_NAME") or AZURE_ENGLISH_VOICE
+    else:
+        VOICE_NAME = os.environ.get("VOICE_NAME") or AZURE_DEFAULT_VOICE
 INPUT_VIDEO = "REPLACE_WITH_INPUT"        # Relative path only
 OUTPUT_VIDEO = "REPLACE_WITH_OUTPUT"      # Relative path only
 SEGMENTS_DIR = "narration_segments"       # Relative path only
@@ -60,8 +68,12 @@ SEGMENTS = []
 
 
 # ── TTS Generation ─────────────────────────────────────────────────────────
-def segment_output_path(idx):
-    """Pick a stable cache file extension for the active provider."""
+def segment_output_path(idx, text):
+    """Keep ElevenLabs voice changes separate from old MP3 segments."""
+    if TTS_PROVIDER == "elevenlabs":
+        settings = [ELEVENLABS_MODEL, ELEVENLABS_VOICE_ID, NARRATION_LANGUAGE, text]
+        digest = hashlib.sha256(json.dumps(settings).encode()).hexdigest()[:16]
+        return os.path.join(SEGMENTS_DIR, f"seg_{idx:03d}.elevenlabs-{digest}.mp3")
     extension = "mp3" if TTS_PROVIDER == "azure" else "wav"
     return os.path.join(SEGMENTS_DIR, f"seg_{idx:03d}.{extension}")
 
@@ -187,12 +199,52 @@ def generate_segment_gemini(idx, text, output_path):
     return False
 
 
+def generate_segment_elevenlabs(idx, text, output_path):
+    """Generate MP3 with a library or cloned voice accessible to this account."""
+    voice_id = urllib.parse.quote(ELEVENLABS_VOICE_ID, safe="")
+    payload = {"text": text, "model_id": ELEVENLABS_MODEL}
+    if NARRATION_LANGUAGE != "other":
+        payload["language_code"] = NARRATION_LANGUAGE
+    request = urllib.request.Request(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+            "xi-api-key": ELEVENLABS_API_KEY,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=90) as response:
+            audio = response.read()
+            content_type = response.headers.get_content_type()
+            if not audio or content_type not in {"audio/mpeg", "application/octet-stream"}:
+                print(f"  [FAIL] Segment {idx}: ElevenLabs returned no MP3 audio")
+                return False
+    except urllib.error.HTTPError as exc:
+        print(f"  [FAIL] Segment {idx}: ElevenLabs HTTP {exc.code} - {exc.reason}")
+        if exc.code in {401, 402, 403, 404}:
+            print("  Check your API key, plan and access to the selected voice ID.")
+        return False
+    except (urllib.error.URLError, TimeoutError) as exc:
+        print(f"  [FAIL] Segment {idx}: ElevenLabs request failed - {exc}")
+        return False
+
+    with open(output_path, "wb") as f:
+        f.write(audio)
+    print(f"  [OK] Segment {idx}: {output_path}")
+    return True
+
+
 def generate_segment(idx, text, output_path):
     """Dispatch segment generation to the configured provider."""
     if TTS_PROVIDER == "azure":
         return generate_segment_azure(idx, text, output_path)
     if TTS_PROVIDER == "gemini":
         return generate_segment_gemini(idx, text, output_path)
+    if TTS_PROVIDER == "elevenlabs":
+        return generate_segment_elevenlabs(idx, text, output_path)
     raise ValueError(f"Unsupported TTS_PROVIDER: {TTS_PROVIDER}")
 
 
@@ -213,7 +265,7 @@ def build_narrated_video():
     print("=== Step 1: Generating audio segments ===")
     segment_files = []
     for i, (start, text) in enumerate(SEGMENTS):
-        out_path = segment_output_path(i)
+        out_path = segment_output_path(i, text)
         if not os.path.exists(out_path):
             if not generate_segment(i, text, out_path):
                 return False
@@ -294,8 +346,8 @@ def build_narrated_video():
 def check_inputs():
     """Validate all required configuration before running."""
     errors = []
-    if TTS_PROVIDER not in {"azure", "gemini"}:
-        errors.append('TTS_PROVIDER must be "azure" or "gemini"')
+    if TTS_PROVIDER not in {"azure", "gemini", "elevenlabs"}:
+        errors.append('TTS_PROVIDER must be "azure", "gemini", or "elevenlabs"')
     if TTS_PROVIDER == "azure":
         if not SPEECH_KEY:
             errors.append("AZURE_SPEECH_KEY not found. Add it to ~/.narrate_video.env")
@@ -304,20 +356,22 @@ def check_inputs():
         if speechsdk is None:
             errors.append(
                 "azure.cognitiveservices.speech is not installed. "
-                "Install it or switch TTS_PROVIDER to gemini"
+                "Install it or select a different TTS_PROVIDER"
             )
     if TTS_PROVIDER == "gemini":
         if not GEMINI_API_KEY:
             errors.append("GEMINI_API_KEY not found. Add it to ~/.narrate_video.env")
         if not GEMINI_TTS_MODEL:
             errors.append("GEMINI_TTS_MODEL is empty. Set it or remove the override")
-    if TTS_PROVIDER == "gemini" and VOICE_NAME in {
-        AZURE_DEFAULT_VOICE, AZURE_ENGLISH_VOICE
+    if TTS_PROVIDER == "elevenlabs":
+        if not ELEVENLABS_API_KEY:
+            errors.append("ELEVENLABS_API_KEY not found. Add it to ~/.narrate_video.env")
+        if not ELEVENLABS_VOICE_ID.strip():
+            errors.append("ELEVENLABS_VOICE_ID is empty. Set a voice ID or remove the override")
+    elif TTS_PROVIDER == "gemini" and VOICE_NAME in {
+        "", AZURE_DEFAULT_VOICE, AZURE_ENGLISH_VOICE
     }:
-        errors.append(
-            "VOICE_NAME still uses an Azure default. Replace it with a Gemini voice "
-            "(e.g. Kore)"
-        )
+        errors.append("Set VOICE_NAME to a Gemini voice (e.g. Kore)")
     elif not VOICE_NAME.strip():
         errors.append("VOICE_NAME must not be empty")
     if INPUT_VIDEO == "REPLACE_WITH_INPUT":

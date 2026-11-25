@@ -2,12 +2,12 @@
 name: narrate-video
 metadata:
   version: "1.0.3"
-description: Generate professional voiceover narration for a video with audio-video sync using Azure TTS by default, or Gemini 3.1 Flash TTS when configured. Use this skill whenever the user wants to add narration, voiceover, commentary, or voice dubbing to any video file — even if they just say "add audio to this video" or "make a narrated version." Also trigger when the user has a screen recording, demo, tutorial, or presentation video that needs a voice track. Trigger on Chinese requests like "视频配音", "给视频加旁白", "录屏解说", "视频加语音", "视频添加声音", "生成视频旁白", "自动配音", "视频解说词".
+description: Generate professional voiceover narration for a video with audio-video sync using Azure TTS by default, Gemini 3.1 Flash TTS, or ElevenLabs with a Mandarin narrator or a user-selected or cloned voice. Use this skill whenever the user wants to add narration, voiceover, commentary, or voice dubbing to any video file — even if they just say "add audio to this video" or "make a narrated version." Also trigger when the user has a screen recording, demo, tutorial, or presentation video that needs a voice track. Trigger on Chinese requests like "视频配音", "给视频加旁白", "录屏解说", "视频加语音", "视频添加声音", "生成视频旁白", "自动配音", "视频解说词".
 ---
 
 # Video Narration
 
-Add professional voiceover to a video. Analyze the video, write or refine a timed script, generate speech via Azure TTS or Gemini 3.1 Flash TTS, and merge — producing a narrated video where audio and visuals stay in sync.
+Analyze the video, write or refine a timed script, generate speech with the selected provider, and merge the segments at their timestamps.
 
 **Input**: $ARGUMENTS
 
@@ -23,15 +23,18 @@ Add professional voiceover to a video. Analyze the video, write or refine a time
 
 ### Provider
 
-Default to `azure` unless the user explicitly asks for Gemini or already has `GEMINI_API_KEY` configured. When using Gemini, use the official Gemini TTS request pattern documented in [references/gemini-tts.md](references/gemini-tts.md).
+Use the provider the user requests. Select `elevenlabs` when they ask for ElevenLabs or supply an ElevenLabs voice ID. Without a provider request, use Azure unless `GEMINI_API_KEY` is configured. An ElevenLabs key on its own does not switch providers. For Gemini, follow [references/gemini-tts.md](references/gemini-tts.md).
 
 ### Language
 
 Use the language of the actual narration text, not the language of the user's instructions. For Azure, unless the user explicitly chooses a voice:
-- English narration: set `NARRATION_LANGUAGE = "en"`; use `en-US-Jimmie:DragonHDFlashLatestNeural`.
-- All other narration, including mixed Chinese and English: set `NARRATION_LANGUAGE = "other"`; use `zh-CN-Yunxiao:DragonHDFlashLatestNeural`.
+
+- English narration: set `NARRATION_LANGUAGE = "en"`. The template uses `VOICE_EN_NAME` from `~/.narrate_video.env`, defaulting to `en-US-Jimmie:DragonHDFlashLatestNeural`.
+- All other narration, including Chinese and mixed Chinese/English: set `NARRATION_LANGUAGE = "other"`. The template uses `VOICE_NAME` from the same file, defaulting to `zh-CN-YunyangNeural`.
 
 Do not ask for language confirmation when the narration text is already provided. An explicit voice choice overrides these defaults. Gemini voice selection remains provider-specific. See [references/voices.md](references/voices.md) for timing estimates and optional voices.
+
+For ElevenLabs, default to Mandarin (`NARRATION_LANGUAGE = "zh"`) for a new script with no requested language. For supplied text, use its spoken language (`"en"` for English; `"other"` for automatic detection when no single language fits). Keep the default Mandarin narrator unless a voice ID is configured or requested.
 
 ### Environment
 
@@ -47,6 +50,8 @@ python -m pip install --upgrade -r <skill_directory>/requirements.txt
 scripts/check_env.py azure
 # or
 scripts/check_env.py gemini
+# or
+scripts/check_env.py elevenlabs
 
 # 2. Check tool dependencies
 command -v ffmpeg && command -v ffprobe && command -v python3
@@ -63,6 +68,9 @@ If Azure is selected and `AZURE_SPEECH_KEY` or `AZURE_SPEECH_REGION` is missing,
 ```
 AZURE_SPEECH_KEY=your-key-here
 AZURE_SPEECH_REGION=your-region-here
+# Optional Azure voice overrides (defaults shown)
+# VOICE_NAME=zh-CN-YunyangNeural
+# VOICE_EN_NAME=en-US-Jimmie:DragonHDFlashLatestNeural
 ```
 
 If Gemini is selected and `GEMINI_API_KEY` is missing, ask the user to add it to `~/.narrate_video.env`:
@@ -73,7 +81,14 @@ GEMINI_API_KEY=your-key-here
 GEMINI_TTS_MODEL=gemini-3.1-flash-tts-preview
 ```
 
-Then stop — the key is sensitive, only check whether it exists, never read or display its value.
+For ElevenLabs, set the key in `~/.narrate_video.env` or export it in the shell. The voice ID is optional:
+
+```sh
+ELEVENLABS_API_KEY=your-key-here
+# ELEVENLABS_VOICE_ID=your-library-or-cloned-voice-id
+```
+
+If the selected provider's credentials are missing, stop before synthesis. Check only whether they exist; never display them.
 
 ---
 
@@ -154,9 +169,10 @@ If a segment is too long, shorten the text now — trimming words is much cheape
 ## Phase 3: Generate the Script
 
 Copy [scripts/narration_script_template.py](scripts/narration_script_template.py) into the video's directory as `narration_script.py`. Fill in:
-- `TTS_PROVIDER` as `azure` or `gemini`
-- `NARRATION_LANGUAGE`: `"en"` for English narration, `"other"` otherwise, following Phase 0.
-- `VOICE_NAME`: keep the language-based Azure default unless the user explicitly chooses another voice. For Gemini, set a Gemini voice such as `Kore`.
+- `TTS_PROVIDER`: `azure`, `gemini`, or `elevenlabs`.
+- `NARRATION_LANGUAGE`: follow the provider-specific language rules in Phase 0.
+- For Azure, leave the script's `VOICE_NAME` empty so the template selects the configured voice for the narration language. Set it directly only for an explicit per-video voice choice. For Gemini, set a Gemini voice such as `Kore` in the script.
+- For ElevenLabs, leave `ELEVENLABS_VOICE_ID` as written to use the configured ID or the default, Adam Li. If the user supplies an ID for this video, set it directly in the copied script. Use the same field for an existing authorized clone; no recording upload is needed. See [ElevenLabs voices](references/voices.md#elevenlabs-mandarin-and-custom-voices) for access and setup.
 - `INPUT_VIDEO` and `OUTPUT_VIDEO` (relative paths only)
 - `SEGMENTS` from Phase 2
 
@@ -167,7 +183,7 @@ These choices come from debugging real production issues:
 - **`normalize=0` on amix**: ffmpeg's `amix` divides volume by input count by default. With 20 segments, output would be 1/20th volume — essentially silent.
 - **Discarding original audio**: Even mixing original audio at 5% volume produces audible double-voice artifacts.
 - **Aborting on overlap**: If any segment's audio extends past the next segment's start time, the script stops and reports the problem. Overlapping audio sounds broken.
-- **Skipping existing audio files**: The script only generates audio for segments without an existing cached file. Azure uses `.mp3`; Gemini uses `.wav`. If you change a segment's text or voice, use a fresh output directory or remove the matching `seg_XXX.*` file before re-running.
+- **Skipping existing audio files**: Azure (`.mp3`) and Gemini (`.wav`) cache by segment number. For those providers, use a fresh directory or remove the matching `seg_XXX.*` after changing text or voice. ElevenLabs MP3s have separate cache names keyed by text, model, voice ID and language; changing any of these regenerates the affected audio.
 - **Gemini retry logic**: Gemini 3.1 Flash TTS can occasionally return transient `500` errors. The template retries a few times automatically before failing.
 
 ---
@@ -178,7 +194,7 @@ These choices come from debugging real production issues:
 python3 narration_script.py
 ```
 
-If the timing report shows overlaps (gap < 0), decide whether to shorten the text or push the next segment's start time later. If you change text, delete the corresponding cached audio file in `narration_segments/` first. If you only change start times, re-run directly.
+If the timing report shows overlaps (gap < 0), shorten the text or push the next segment's start time later. After editing Azure or Gemini text, delete the corresponding cached audio file in `narration_segments/`. For ElevenLabs, or if only start times change, re-run directly.
 
 Keep iterating until all gaps are non-negative.
 

@@ -123,7 +123,7 @@ OPENAI_API_KEY=your-key-here
 
 ### narrate-video
 
-Generate professional voiceover narration with Azure TTS by default, or Gemini 3.1 Flash TTS when configured. The skill analyzes video scenes, writes a timed script, and produces a narrated video with audio-video sync.
+Generate professional voiceover narration with Azure TTS (default), Gemini 3.1 Flash TTS, or ElevenLabs. The skill analyzes video scenes, writes a timed script, and produces a narrated video with audio-video sync.
 
 **Setup:**
 
@@ -137,10 +137,17 @@ Create `~/.narrate_video.env`:
 # Azure provider (default)
 AZURE_SPEECH_KEY=your-key-here
 AZURE_SPEECH_REGION=your-region-here
+# Optional Azure voice overrides (defaults shown)
+# VOICE_NAME=zh-CN-YunyangNeural                      # Chinese, mixed Chinese/English, or other
+# VOICE_EN_NAME=en-US-Jimmie:DragonHDFlashLatestNeural # English only
 
 # Gemini provider (optional)
 # GEMINI_API_KEY=your-key-here
 # GEMINI_TTS_MODEL=gemini-3.1-flash-tts-preview
+
+# ElevenLabs provider (optional; defaults to Mandarin narration with Adam Li)
+# ELEVENLABS_API_KEY=your-key-here
+# ELEVENLABS_VOICE_ID=your-library-or-cloned-voice-id
 ```
 
 Notes:
@@ -148,6 +155,7 @@ Notes:
 - `azure` is still the default provider.
 - To use Gemini, add `GEMINI_API_KEY` and set `TTS_PROVIDER = "gemini"` in the generated `narration_script.py`.
 - Gemini uses the official Google AI Studio / Gemini API TTS flow with model `gemini-3.1-flash-tts-preview`.
+- To use ElevenLabs, ask for it by name or set `TTS_PROVIDER = "elevenlabs"` in the generated script. It uses Eleven v4 with a Mandarin narrator by default; to use your own voice or an existing clone, see [voice IDs and plan requirements](skills/narrate-video/references/voices.md#elevenlabs-mandarin-and-custom-voices).
 
 **Usage:**
 
@@ -156,6 +164,7 @@ Notes:
 "给这个录屏加上中文旁白: ~/Downloads/screen-recording.mp4"
 "Narrate this tutorial video in English: ~/Desktop/tutorial.mov"
 "Use Gemini TTS to narrate ~/Desktop/tutorial.mov with a warm voice"
+"用 ElevenLabs 给这个录屏配普通话旁白，用我配置的克隆音色：~/Desktop/tutorial.mov"
 ```
 
 ## License

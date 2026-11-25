@@ -2,19 +2,20 @@
 
 ## Provider overview
 
-- `azure` is the default provider. English narration defaults to `en-US-Jimmie:DragonHDFlashLatestNeural`; all other narration defaults to `zh-CN-Yunxiao:DragonHDFlashLatestNeural`.
+- `azure` is the default provider. Its voice depends on the narration language.
 - `gemini` uses `gemini-3.1-flash-tts-preview` and AI Studio's prebuilt voice library. Gemini voices are style-based rather than language-specific.
+- `elevenlabs` uses Eleven v4 and accepts Voice Library IDs and existing cloned voice IDs.
 
 ## Azure: default voices
 
-Select by the actual narration language. Use Jimmie for English and Yunxiao otherwise, including mixed Chinese and English. An explicit user voice choice overrides this rule.
+Select by the actual narration language. Each optional setting in `~/.narrate_video.env` overrides only its own row. An explicit per-video voice takes precedence over both.
 
-| Narration | Voice Name |
-|-----------|------------|
-| English | `en-US-Jimmie:DragonHDFlashLatestNeural` |
-| Other | `zh-CN-Yunxiao:DragonHDFlashLatestNeural` |
+| Narration | Default Azure voice | Optional setting |
+|-----------|---------------------|------------------|
+| English | `en-US-Jimmie:DragonHDFlashLatestNeural` | `VOICE_EN_NAME` |
+| Chinese, mixed Chinese/English, or other | `zh-CN-YunyangNeural` | `VOICE_NAME` |
 
-HD Flash supports Chinese and English text. The non-English default is a selection policy, not a guarantee of support for other languages; for unsupported text, explain the limitation before synthesis rather than silently translating or substituting voices.
+The non-English default is a selection policy, not a guarantee of support for other languages; for unsupported text, explain the limitation before synthesis rather than silently translating or substituting voices.
 
 ## Azure: optional voices for explicit language-specific requests
 
@@ -46,6 +47,14 @@ These are the same `voiceName` values exposed in Google AI Studio's Gemini TTS v
 | Clear instructional read | `Iapetus` | Clear |
 
 Other commonly useful Gemini voices: `Charon`, `Fenrir`, `Leda`, `Orus`, `Autonoe`, `Enceladus`, `Despina`, `Erinome`, `Achernar`, `Pulcherrima`, `Vindemiatrix`, `Sadachbia`, `Sadaltager`.
+
+## ElevenLabs: Mandarin and custom voices
+
+The template uses [Eleven v4](https://elevenlabs.io/docs/eleven-creative/playground/text-to-speech) (`eleven_v4`) with the single-speaker [Create speech API](https://elevenlabs.io/docs/api-reference/text-to-speech/convert). The default voice is [Adam Li](https://elevenlabs.io/app/voice-library?voiceId=hZTuv9Zqrq4yHYrEmF1r) (`hZTuv9Zqrq4yHYrEmF1r`), a deep, steady narrator featured on ElevenLabs' [Mandarin page](https://elevenlabs.io/text-to-speech/mandarin-chinese). The model and voice are separate choices.
+
+To use another voice, go to **My Voices → ⋯ → Copy voice ID**. Set `ELEVENLABS_VOICE_ID` in `~/.narrate_video.env` for repeat use, or set it directly in the copied narration script for one video. The ID must be accessible to the API key's workspace. This works for an existing authorized Instant or Professional Voice Clone; the skill does not create clones or upload samples. For a Professional Voice Clone, check that it is ready for v4 in My Voices.
+
+[Voice Library voices](https://elevenlabs.io/docs/eleven-creative/voices/voice-library), including Adam Li, require a paid plan for API use. If the voice is unavailable, report the error and let the user choose an accessible ID rather than substituting a different voice.
 
 ## Timing estimates for segment planning
 
